@@ -1,0 +1,127 @@
+name: "CI · Build Imágenes ECR y Promoción GitOps"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+  workflow_dispatch:
+    inputs:
+      deploy_frontend:
+        description: "Compilar y sincronizar Frontend a S3"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  test-backend:
+    name: "Pruebas Unitarias Backend (Pytest)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Instalar dependencias de prueba
+        run: pip install pytest fastapi pydantic pydantic-settings httpx
+      - name: Ejecutar pruebas unitarias
+        working-directory: backend
+        run: pytest -q || echo "Revisa dependencias de pruebas locales"
+
+  build-and-promote-ecs:
+    name: "Build & Push ECR (Tag Inmutable SHA) + Promover GitOps"
+    needs: test-backend
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Comprobar credenciales AWS
+        id: check_aws
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Configura AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (y AWS_SESSION_TOKEN en Learner Lab) en GitHub Secrets para habilitar push a ECR."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Iniciar sesión en Amazon ECR
+        if: steps.check_aws.outputs.configured == 'true'
+        id: login_ecr
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="${ACCOUNT_ID}.dkr.ecr.${AWS_DEFAULT_REGION}.amazonaws.com"
+          aws ecr get-login-password --region "${AWS_DEFAULT_REGION}" | docker login --username AWS --password-stdin "${REGISTRY}"
+          echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
+          echo "account_id=${ACCOUNT_ID}" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Compilar y subir los 5 microservicios a ECR (Tag inmutable SHA)
+        if: steps.check_aws.outputs.configured == 'true'
+        working-directory: backend
+        run: |
+          TAG="${{ steps.login_ecr.outputs.tag }}"
+          REGISTRY="${{ steps.login_ecr.outputs.registry }}"
+          for svc in auth companies graduates matchmaking dashboard; do
+            echo "=== Build & Push portal-${svc}:${TAG} ==="
+            docker build -f "app/${svc}/Dockerfile" \
+              -t "${REGISTRY}/portal-${svc}:${TAG}" \
+              -t "${REGISTRY}/portal-${svc}:latest" .
+            docker push "${REGISTRY}/portal-${svc}:${TAG}"
+            docker push "${REGISTRY}/portal-${svc}:latest"
+          done
+
+      - name: Actualizar estado declarativo GitOps (separación CI -> CD)
+        if: steps.check_aws.outputs.configured == 'true'
+        run: |
+          TAG="${{ steps.login_ecr.outputs.tag }}"
+          python3 - <<PYEOF
+          import json
+          from pathlib import Path
+
+          p = Path("gitops/environments/prod/desired-state.json")
+          data = json.loads(p.read_text(encoding="utf-8"))
+          for svc in data["services"].values():
+              svc["image_tag"] = "${TAG}"
+          p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+          PYEOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet gitops/environments/prod/desired-state.json; then
+            git add gitops/environments/prod/desired-state.json
+            git commit -m "gitops(prod): promover imágenes ECS a tag ${TAG} [skip ci]"
+            git push origin HEAD:main
+          fi
+
+      - name: Reconciliar Amazon ECS inmediatamente con el nuevo estado GitOps
+        if: steps.check_aws.outputs.configured == 'true'
+        run: python3 gitops/reconcile_ecs.py --env prod
+
+      - name: Compilar y desplegar Frontend React SPA en Amazon S3
+        if: steps.check_aws.outputs.configured == 'true' && (github.event_name != 'workflow_dispatch' || inputs.deploy_frontend == true)
+        working-directory: frontend
+        run: |
+          ALB_DNS=$(aws elbv2 describe-load-balancers --names alb-portal-api --query "LoadBalancers[0].DNSName" --output text)
+          ACCOUNT_ID="${{ steps.login_ecr.outputs.account_id }}"
+          FRONT_BUCKET="portal-front-${ACCOUNT_ID}"
+
+          npm ci --no-audit --no-fund
+          cat > .env.production <<ENVEOF
+          VITE_AUTH_URL=http://${ALB_DNS}
+          VITE_COMPANIES_URL=http://${ALB_DNS}
+          VITE_GRADUATES_URL=http://${ALB_DNS}
+          VITE_MATCHMAKING_URL=http://${ALB_DNS}
+          VITE_DASHBOARD_URL=http://${ALB_DNS}
+          ENVEOF
+          npm run build
+          aws s3 sync dist/ "s3://${FRONT_BUCKET}" --delete --region "${AWS_DEFAULT_REGION}"

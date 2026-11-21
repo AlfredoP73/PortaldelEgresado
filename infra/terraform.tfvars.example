@@ -1,0 +1,47 @@
+# =============================================================================
+# Plantilla de configuración local para Terraform
+# 1. Copia este archivo como: infra/terraform.tfvars  (ignorado por .gitignore)
+# 2. Completa los secretos y tu AWS Account ID (12 dígitos).
+#    ¡NUNCA subas terraform.tfvars a Git!
+# =============================================================================
+
+aws_region   = "us-east-1"
+project_name = "portal"
+environment  = "prod"
+
+# --- AWS Academy Learner Lab ---
+# Reemplaza REEMPLAZA_ACCOUNT_ID por la salida de: aws sts get-caller-identity --query Account --output text
+# En cuenta propia fuera de Academy, deja task_execution_role_arn y task_role_arn vacíos ("")
+task_execution_role_arn   = "arn:aws:iam::REEMPLAZA_ACCOUNT_ID:role/LabRole"
+task_role_arn             = "arn:aws:iam::REEMPLAZA_ACCOUNT_ID:role/LabRole"
+ec2_instance_profile_name = "LabInstanceProfile"
+
+# --- Base de Datos RDS PostgreSQL ---
+# Contraseña de al menos 8 caracteres (NO usar /, @, comillas ni espacios)
+db_password = "REEMPLAZA_CON_CLAVE_SEGURA"
+db_multi_az = true
+
+# --- Secretos de Aplicación ---
+jwt_secret_key     = "REEMPLAZA_CON_CLAVE_JWT_MINIMO_32_CARACTERES"
+internal_api_token = "REEMPLAZA_CON_TOKEN_INTERNO_MICROSERVICIOS"
+
+# --- SMTP (Opcional) ---
+smtp_user       = ""
+smtp_pass       = ""
+smtp_from_email = ""
+
+# --- IA Generativa Groq (Opcional; si está vacío, degrada a heurística local) ---
+groq_api_key    = ""
+groq_model      = "openai/gpt-oss-120b"
+groq_fast_model = "openai/gpt-oss-20b"
+
+# --- Opciones de Despliegue y GitOps ---
+git_repo_url             = "https://github.com/AlfredoP73/PortaldelEgresado.git"
+git_branch               = "main"
+ec2_build_initial_images = true
+enable_gitops_pull_agent = true
+
+# --- Multi-Cloud (Opcional si conectas Frontend/Microservicios en GCP o Azure) ---
+# extra_cors_origins = ["https://mi-front-gcp.run.app", "https://mi-front-azure.azurecontainerapps.io"]
+# gcp_project_id     = "mi-proyecto-gcp"
+# azure_location     = "eastus"

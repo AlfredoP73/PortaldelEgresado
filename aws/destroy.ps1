@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Continue"
+$ErrorActionPreference = "Continue"
 
 Write-Host "=======================================================" -ForegroundColor Cyan
 Write-Host " Iniciando DestrucciÃ³n Arquitectura 1 (2 EC2 ASG + 2 ALBs + RDS Multi-AZ) " -ForegroundColor Cyan -BackgroundColor DarkRed
@@ -28,6 +28,27 @@ if ($LASTEXITCODE -ne 0 -or $Ec2Test -match "voc-cancel-cred" -or $Ec2Test -matc
 
 $AccountId = (aws sts get-caller-identity --query Account --output text 2>$null).Trim()
 Write-Host "AWS Account ID: $AccountId" -ForegroundColor Cyan
+
+# 0. Cerrar tuneles locales de Grafana / SSM para liberar puertos
+Write-Host "`n[Observabilidad] Verificando y cerrando tuneles locales de Grafana/SSM..." -ForegroundColor Yellow
+$PidFile = "$PSScriptRoot\.tunnel_grafana.pid"
+if (Test-Path $PidFile) {
+    $TunnelPid = Get-Content $PidFile -ErrorAction SilentlyContinue
+    if ($TunnelPid) {
+        Stop-Process -Id $TunnelPid -Force -ErrorAction SilentlyContinue
+        Write-Host "  -> Proceso de tunel Grafana (PID $TunnelPid) detenido." -ForegroundColor Green
+    }
+    Remove-Item -Force $PidFile -ErrorAction SilentlyContinue
+}
+
+# Liberar procesos locales que hayan quedado escuchando en el puerto 3000
+$Port3000 = Get-NetTCPConnection -LocalPort 3000 -State Listen -ErrorAction SilentlyContinue
+if ($Port3000) {
+    foreach ($conn in $Port3000) {
+        Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "  -> Puerto local 3000 liberado." -ForegroundColor Green
+}
 
 function Release-ElasticIPs {
     Write-Host "`n[Redes] Buscando y liberando IPs ElÃ¡sticas (evitar lÃ­mite de 5 EIPs en Learner Lab)..." -ForegroundColor Yellow

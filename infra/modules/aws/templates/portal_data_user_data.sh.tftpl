@@ -1,0 +1,90 @@
+#!/bin/bash
+exec > >(tee /var/log/user-data.log|logger -t user-data -s 2>/dev/console) 2>&1
+echo "=== Inicializando portal_data (RabbitMQ, Loki, Grafana, DB Init y GitOps Agent) ==="
+
+# 1. Herramientas base y Docker
+yum update -y
+yum install -y git docker nc python3 python3-pip
+systemctl enable docker
+systemctl start docker
+usermod -a -G docker ec2-user
+
+# 2. Servicios de mensajería y logs
+docker run -d --name portaldel_egresado_rabbitmq --restart always \
+  -p 5672:5672 -p 15672:15672 \
+  -e RABBITMQ_DEFAULT_USER=guest -e RABBITMQ_DEFAULT_PASS=guest \
+  rabbitmq:3-management-alpine
+
+docker run -d --name portaldel_egresado_loki --restart always \
+  -p 3100:3100 \
+  grafana/loki:2.8.2
+
+# 3. Clonar repositorio para Grafana, init.sql, build inicial y GitOps
+cd /home/ec2-user
+git clone --branch "${git_branch}" "${git_repo_url}" app
+chown -R ec2-user:ec2-user /home/ec2-user/app
+
+# 3.1 Iniciar Grafana enlazado a Loki con datasource preconfigurado
+docker run -d --name portaldel_egresado_grafana --restart always \
+  -p 3000:3000 \
+  --link portaldel_egresado_loki:loki \
+  -v /home/ec2-user/app/logging/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasource.yaml \
+  grafana/grafana-oss:latest
+
+# 4. Compilación inicial opcional de imágenes Docker en ECR (útil sin Docker Desktop)
+if [ "${build_initial_images}" = "true" ]; then
+  echo "=== Compilando y subiendo imágenes iniciales a Amazon ECR ==="
+  cd /home/ec2-user/app/backend
+  ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text --region "${aws_region}")
+  aws ecr get-login-password --region "${aws_region}" | docker login --username AWS --password-stdin "$${ACCOUNT_ID}.dkr.ecr.${aws_region}.amazonaws.com"
+
+  for svc in auth companies graduates matchmaking dashboard; do
+    echo "Construyendo ${project_name}-$${svc}..."
+    docker build -f "app/$${svc}/Dockerfile" -t "$${ACCOUNT_ID}.dkr.ecr.${aws_region}.amazonaws.com/${project_name}-$${svc}:latest" .
+    docker push "$${ACCOUNT_ID}.dkr.ecr.${aws_region}.amazonaws.com/${project_name}-$${svc}:latest"
+  done
+  echo "OK_ECR_BUILD_COMPLETE" > /home/ec2-user/ecr_done.txt
+fi
+
+# 5. Esperar a que RDS acepte conexiones y ejecutar init.sql
+echo "Esperando que PostgreSQL acepte conexiones en ${rds_host}..."
+until docker run --rm postgres:15-alpine pg_isready -h "${rds_host}" -p 5432 -U "${db_username}"; do
+  sleep 5
+done
+
+echo "Ejecutando script de inicialización init.sql en RDS..."
+docker run --rm -e PGPASSWORD="${db_password}" \
+  -v /home/ec2-user/app/backend/init.sql:/init.sql \
+  postgres:15-alpine \
+  psql -h "${rds_host}" -U "${db_username}" -d postgres -f /init.sql || true
+
+echo "OK_DB_INIT_COMPLETE" > /home/ec2-user/db_init_done.txt
+
+# 6. Agente GitOps Pull para Amazon ECS (Reconciliación continua y Self-Heal)
+if [ "${enable_gitops_pull_agent}" = "true" ] && [ -f "/home/ec2-user/app/gitops/reconcile_ecs.py" ]; then
+  echo "=== Instalando servicio systemd portal-gitops-ecs (Modelo Pull) ==="
+  cat <<'EOF' > /etc/systemd/system/portal-gitops-ecs.service
+[Unit]
+Description=Agente GitOps Pull para Amazon ECS (Portal del Egresado UPC)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ec2-user
+WorkingDirectory=/home/ec2-user/app
+Environment="AWS_DEFAULT_REGION=${aws_region}"
+ExecStart=/usr/bin/python3 /home/ec2-user/app/gitops/reconcile_ecs.py --env prod --git-pull --auto-build --watch 60
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+  systemctl daemon-reload
+  systemctl enable portal-gitops-ecs.service
+  systemctl start portal-gitops-ecs.service
+fi
+
+echo "=== Inicialización de portal_data completada con éxito ==="

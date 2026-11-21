@@ -17,6 +17,7 @@ backend/uploads/
 aws/.build_lambda/
 aws/.build_beanstalk/
 *.zip
+*.pid
 
 # IDE
 .idea/
@@ -28,6 +29,8 @@ aws/.build_beanstalk/
 .terraform.*
 *.tfstate
 *.tfstate.*
+*.tfplan
+tfplan
 crash.log
 *.tfvars
 *.tfvars.json
@@ -41,6 +44,8 @@ terraform.rc
 # Scripts de automatización (ignorar para evitar subir secretos)
 *.ps1
 *.sh
+!infra/scripts/deploy.sh
+!infra/scripts/deploy.ps1
 # Credenciales AWS locales
 aws/credentials.ps1
 

@@ -1,0 +1,52 @@
+name: "CD · GitOps Reconcile & Self-Heal (Amazon ECS)"
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "gitops/environments/prod/desired-state.json"
+      - "gitops/reconcile_ecs.py"
+  schedule:
+    # Detección periódica de deriva (drift detection) cada 30 minutos
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Solo detectar deriva sin aplicar cambios (dry-run)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  reconcile-ecs:
+    name: "Reconciliar Amazon ECS Fargate con Estado Git"
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Verificar credenciales AWS
+        id: check_aws
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Sin credenciales AWS en GitHub Secrets. Si usas AWS Learner Lab, el Agente Pull dentro de portal_data reconcilia ECS automáticamente."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ejecutar Reconciliador GitOps para Amazon ECS
+        if: steps.check_aws.outputs.configured == 'true'
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 gitops/reconcile_ecs.py --env prod --dry-run
+          else
+            python3 gitops/reconcile_ecs.py --env prod
+          fi

@@ -1,0 +1,65 @@
+{
+  "apiVersion": "gitops.portal.upc/v1",
+  "kind": "EcsDesiredState",
+  "environment": "prod",
+  "aws_region": "us-east-1",
+  "cluster": "portal-cluster",
+  "syncPolicy": {
+    "automated": true,
+    "selfHeal": true,
+    "reconcileIntervalSeconds": 60,
+    "respectAutoscalingBounds": true
+  },
+  "services": {
+    "auth": {
+      "service_name": "svc-portal-auth",
+      "task_family": "task-portal-auth",
+      "container_name": "portal-auth",
+      "ecr_repo": "portal-auth",
+      "image_tag": "latest",
+      "desired_count": 1,
+      "min_replicas": 1,
+      "max_replicas": 3
+    },
+    "companies": {
+      "service_name": "svc-portal-companies",
+      "task_family": "task-portal-companies",
+      "container_name": "portal-companies",
+      "ecr_repo": "portal-companies",
+      "image_tag": "latest",
+      "desired_count": 1,
+      "min_replicas": 1,
+      "max_replicas": 3
+    },
+    "graduates": {
+      "service_name": "svc-portal-graduates",
+      "task_family": "task-portal-graduates",
+      "container_name": "portal-graduates",
+      "ecr_repo": "portal-graduates",
+      "image_tag": "latest",
+      "desired_count": 1,
+      "min_replicas": 1,
+      "max_replicas": 3
+    },
+    "matchmaking": {
+      "service_name": "svc-portal-matchmaking",
+      "task_family": "task-portal-matchmaking",
+      "container_name": "portal-matchmaking",
+      "ecr_repo": "portal-matchmaking",
+      "image_tag": "latest",
+      "desired_count": 1,
+      "min_replicas": 1,
+      "max_replicas": 3
+    },
+    "dashboard": {
+      "service_name": "svc-portal-dashboard",
+      "task_family": "task-portal-dashboard",
+      "container_name": "portal-dashboard",
+      "ecr_repo": "portal-dashboard",
+      "image_tag": "latest",
+      "desired_count": 1,
+      "min_replicas": 1,
+      "max_replicas": 3
+    }
+  }
+}
