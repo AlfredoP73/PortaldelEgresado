@@ -23,6 +23,7 @@ docker run -d --name portaldel_egresado_loki --restart always \
 cd /home/ec2-user
 git clone --branch "${git_branch}" "${git_repo_url}" app
 chown -R ec2-user:ec2-user /home/ec2-user/app
+git config --system --add safe.directory /home/ec2-user/app
 
 # 3.1 Iniciar Grafana enlazado a Loki con datasource preconfigurado
 docker run -d --name portaldel_egresado_grafana --restart always \
@@ -74,7 +75,7 @@ Type=simple
 User=ec2-user
 WorkingDirectory=/home/ec2-user/app
 Environment="AWS_DEFAULT_REGION=${aws_region}"
-ExecStart=/usr/bin/python3 /home/ec2-user/app/gitops/reconcile_ecs.py --env prod --git-pull --auto-build --watch 60
+ExecStart=/usr/bin/python3 /home/ec2-user/app/gitops/reconcile_ecs.py --env prod --git-pull --auto-build --watch 30
 Restart=always
 RestartSec=15
 

@@ -382,6 +382,8 @@ CREATE TABLE graduate_projects (
     repository_url VARCHAR(500),
     image_url VARCHAR(500),
     technologies VARCHAR(300),
+    resource_type VARCHAR(50),
+    resource_url VARCHAR(500),
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
